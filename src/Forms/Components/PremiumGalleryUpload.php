@@ -35,13 +35,20 @@ class PremiumGalleryUpload extends FileUpload
         $this->hiddenLabel();
 
         // IMPORTANT: We handle persistence manually to bridge the custom view + SML
+        // We set dehydrated(false) so Filament doesn't try to save this to a 'gallery' column
         $this->dehydrated(false);
 
         $this->saveRelationshipsUsing(function (PremiumGalleryUpload $component, Model $record, $state) {
+            \Illuminate\Support\Facades\Log::info("PremiumGallery: Iniciando saveRelationshipsUsing", [
+                'record_id' => $record->id,
+                'state' => $state
+            ]);
+
             if (empty($state))
                 return;
 
             $collection = $component->getCollectionName();
+            \Illuminate\Support\Facades\Log::info("PremiumGallery: Procesando colección: " . $collection);
 
             // Filament stores temp files in the configured temp disk (usually 'local' or 'public')
             // valid for default setup:
@@ -116,19 +123,31 @@ class PremiumGalleryUpload extends FileUpload
                     \Illuminate\Support\Facades\Log::error("Error adding media: " . $e->getMessage(), ['final_path' => $finalPath]);
                 }
             }
+
+            // Finalizado el proceso, limpiamos el estado para evitar duplicados en segundos guardados
+            $component->state([]);
         });
 
         $this->registerActions([
             Action::make('deleteMedia')
-                ->action(function ($component, $arguments) {
+                ->action(function (PremiumGalleryUpload $component, $arguments) {
                     $mediaId = $arguments['mediaId'] ?? null;
+                    \Illuminate\Support\Facades\Log::info("PremiumGallery: Intentando eliminar medio", ['mediaId' => $mediaId]);
                     if ($mediaId) {
-                        $component->getRecord()->media()->find($mediaId)?->delete();
+                        $record = $component->getRecord();
+                        $media = $record->media()->find($mediaId);
+                        if ($media) {
+                            $media->delete();
+                            \Illuminate\Support\Facades\Log::info("PremiumGallery: Medio eliminado con éxito");
+                        } else {
+                            \Illuminate\Support\Facades\Log::warning("PremiumGallery: No se encontró el medio para eliminar");
+                        }
                     }
                 }),
             Action::make('setPrimary')
-                ->action(function ($component, $arguments) {
+                ->action(function (PremiumGalleryUpload $component, $arguments) {
                     $mediaId = $arguments['mediaId'] ?? null;
+                    \Illuminate\Support\Facades\Log::info("PremiumGallery: Intentando marcar como principal", ['mediaId' => $mediaId]);
                     if ($mediaId) {
                         $record = $component->getRecord();
                         $media = $record->media()->find($mediaId);
@@ -143,6 +162,7 @@ class PremiumGalleryUpload extends FileUpload
 
                             $media->setCustomProperty('is_primary', true);
                             $media->save();
+                            \Illuminate\Support\Facades\Log::info("PremiumGallery: Marcado como principal con éxito");
                         }
                     }
                 }),
@@ -166,9 +186,11 @@ class PremiumGalleryUpload extends FileUpload
                 'name' => $item->file_name,
                 'size' => $item->human_readable_size,
                 'url' => parse_url($item->getUrl(), PHP_URL_PATH),
-                'thumbnail' => $item->hasGeneratedConversion('thumb')
-                    ? parse_url($item->getUrl('thumb'), PHP_URL_PATH)
-                    : parse_url($item->getUrl(), PHP_URL_PATH),
+                'thumbnail' => $item->hasGeneratedConversion('preview')
+                    ? parse_url($item->getUrl('preview'), PHP_URL_PATH)
+                    : ($item->hasGeneratedConversion('thumb')
+                        ? parse_url($item->getUrl('thumb'), PHP_URL_PATH)
+                        : parse_url($item->getUrl(), PHP_URL_PATH)),
                 'isPrimary' => $item->getCustomProperty('is_primary', false),
                 'order' => $item->order_column ?? 0,
             ];
